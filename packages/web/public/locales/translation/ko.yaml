@@ -46,6 +46,11 @@ auth:
   title: AWS 생성형 AI 사용 사례
 chat:
   advanced_options: 고급 옵션
+  context_gauge_critical: 대화량이 한도에 가까워졌습니다.
+  context_gauge_help: 이 대화를 얼마나 더 이어갈 수 있는지의 기준입니다. 이전 메시지와 첨부 파일은 메시지를 보낼 때마다 함께 모델로 전송됩니다.
+  context_gauge_label: '남은 대화량 {{percent}}%'
+  context_gauge_new_chat: 새 채팅 시작
+  context_gauge_warning: 대화가 길어지고 있습니다.
   continue_output: 출력 계속
   create_link: 링크 생성
   create_link_message: >-
@@ -61,12 +66,17 @@ chat:
   history: 기록
   history_last_30_days: 지난 30일
   history_last_7_days: 지난 7일
+  history_pinned: 고정됨
   history_today: 오늘
   history_yesterday: 어제
   initialize: 초기화
   model_parameters: 모델 매개변수
+  more_actions: 더 보기
   open_link: 링크 열기
+  pin: 고정
+  pinned: 고정됨
   prompt_examples: 프롬프트 예시
+  rename: 이름 바꾸기
   save: 저장
   saved_system_prompts: 저장된 시스템 프롬프트
   search_by_title: 제목으로 검색
@@ -78,6 +88,7 @@ chat:
   show_system_prompt: 시스템 프롬프트 표시
   system_prompt: 시스템 프롬프트
   title: 채팅
+  unpin: 고정 해제
   unset_default_system_prompt: 새 채팅을 이 시스템 프롬프트로 시작하지 않기
   view_prompt_examples: 프롬프트 예시 보기
 common:
@@ -480,6 +491,10 @@ language:
   th: 태국어
   vi: 베트남어
   zh: 중국어
+maintenance:
+  description: 일시적으로 이 환경을 이용할 수 없습니다. 잠시 후 다시 시도해 주세요.
+  title: 점검 중입니다
+
 mcp_chat:
   loading_message: MCP 서버에 연결 중입니다. 시간이 걸릴 수 있습니다. 기다려주세요...
   title: MCP 채팅
@@ -660,6 +675,7 @@ setting:
     show_email: 이메일 표시
     show_tools: 도구 표시
     show_use_case_builder: 사용 사례 빌더 표시
+    show_voice_input: 음성 입력 버튼 표시
     transcribe_languages: 음성 인식 자동 감지 언어
     transcribe_languages_help: '음성 인식 언어를 "자동"으로 설정했을 때(회의록, 음성 입력, 파일 문자 변환) 감지 후보로 사용할 언어입니다. 2~5개를 선택하세요. 많이 선택할수록 짧은 발화의 언어를 잘못 감지하기 쉽습니다.'
     typing_animation: 타이핑 애니메이션
@@ -716,6 +732,21 @@ svg:
   show_code: 코드 표시
   show_preview: 미리보기 표시
   svg_error: 'SVG 출력 오류: '
+trace_step:
+  current_time: 시간 확인
+  input: 입력
+  other: '{{tool}} 사용'
+  prepare_tools: 도구 준비
+  quoted: '“{{text}}”'
+  read_aws_docs: AWS 문서 읽기
+  read_page: 페이지 읽기
+  run_code: 코드 실행
+  running: 실행 중
+  search_aws_docs: AWS 문서 검색
+  subagent: 서브에이전트에 요청
+  summary: '단계: {{count}}'
+  update_plan: 계획 업데이트
+  web_search: 웹 검색
 transcribe:
   audio_source_lost: 오디오 소스를 더 이상 사용할 수 없어 전사가 중지되었습니다
   detailed_parameters: 세부 매개변수
@@ -727,7 +758,7 @@ transcribe:
   max_speakers: 최대 화자 수
   max_speakers_help: 인식할 화자의 최대 수
   mic_input: 마이크 입력
-  reconnect_failed: 재연결에 실패하여 전사가 중지되었습니다. 다시 녹음을 시작해 주세요
+  reconnect_failed: 재연결에 실패하여 전사가 중지되었습니다. 다시 전사를 시작해 주세요
   reconnecting: 전사 연결이 끊어져 자동으로 다시 연결하고 있습니다
   result_placeholder: 음성 인식 결과가 여기에 표시됩니다
   screen_audio: 화면 오디오
@@ -736,8 +767,8 @@ transcribe:
   select_input_method: 마이크 입력 또는 파일 업로드를 선택해주세요
   speaker_names: 화자 이름 (쉼표로 구분)
   speaker_recognition: 화자 인식
-  start_recording: 녹음 시작
-  stop_recording: 녹음 중지
+  start_recording: 전사 시작
+  stop_recording: 전사 중지
   supported_files: mp3, mp4, wav, flac, ogg, amr, webm, m4a 파일을 사용할 수 있습니다
   title: 음성 인식
 translate:
@@ -784,15 +815,16 @@ useCaseBuilder:
   enterPromptTemplate: 프롬프트 템플릿을 입력해주세요
   enterTitle: 제목을 입력해주세요
   error:
-    duplicate_select_options: '{{select:{{label}}}}에 중복된 옵션이 포함되어 있습니다.'
-    empty_select_options: '{{select:{{label}}}}에 빈 옵션이 포함되어 있습니다.'
+    duplicate_select_options: '{{placeholder}}에 중복된 옵션이 포함되어 있습니다.'
+    empty_select_options: '{{placeholder}}에 빈 옵션이 포함되어 있습니다.'
+    invalid_kb_filter: 'retrieveKnowledgeBase{{label}}의 필터가 올바르지 않습니다: {{message}}'
     missing_kb_text_form: >-
-      Knowledge Base의 검색 쿼리를 입력하기 위한 양식 {{text{{label}}}}을
+      Knowledge Base의 검색 쿼리를 입력하기 위한 양식 {{placeholder}}을
       프롬프트 템플릿에 포함해주세요.
     missing_select_options: >-
       {{select}}에 옵션이 설정되지 않았습니다. {{select:label:option1,option2}}와 같이 설정해주세요
     missing_text_form: >-
-      Amazon Kendra의 검색 쿼리를 입력하기 위한 양식 {{text{{label}}}}을
+      Amazon Kendra의 검색 쿼리를 입력하기 위한 양식 {{placeholder}}을
       프롬프트 템플릿에 포함해주세요.
     rag_kendra_not_enabled: >-
       프롬프트 템플릿에 {{retrieveKendra}}가 지정되어 있지만 GenU에서 RAG 채팅
@@ -823,6 +855,7 @@ useCaseBuilder:
   modelNotFixedDescription: 사용자는 이 사용 사례에서 사용할 모델을 선택할 수 있습니다.
   myUseCases: 내 사용 사례
   noMyUseCases: 내 사용 사례 없음
+  noPublicUseCases: 아직 공개된 사용 사례가 없습니다.
   noUpdateContent: 업데이트 내용 없음
   noUserInput: >-
     사용 사례가 사용자 입력을 받지 않습니다. 프롬프트 템플릿에 플레이스홀더를 추가하거나
@@ -839,6 +872,8 @@ useCaseBuilder:
   promptTemplatePlaceholder: >-
     프롬프트 템플릿을 입력하세요. 프롬프트 템플릿 작성 방법은
     "도움말" 또는 "샘플 모음"을 참조하세요.
+  publicUseCases: 공개 사용 사례
+  publicUseCasesDescription: 사용자가 공유한 사용 사례입니다. 이 애플리케이션에 로그인할 수 있는 모든 사용자가 사용할 수 있습니다.
   recentlyUsed: 최근 사용
   resultPlaceholder: 결과가 여기에 나타납니다
   returnToTop: 맨 위로 돌아가기
@@ -1030,6 +1065,7 @@ writer:
   saved: 저장됨
   saving: 저장 중...
   system: 시스템
+  table: 표
   textEditorDescription: >-
     이 편집기는 일반 텍스트 편집기로 사용할 수 있습니다. 굵게, 기울임꼴,
     목록, 제목과 같은 기본 서식을 지원합니다. 또한 작성 중 문자 수도 표시됩니다.

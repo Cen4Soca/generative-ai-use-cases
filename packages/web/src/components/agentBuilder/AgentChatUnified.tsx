@@ -6,7 +6,8 @@ import InputChatContent from '../InputChatContent';
 import ChatMessage from '../ChatMessage';
 import ScrollTopBottom from '../ScrollTopBottom';
 import useFollow from '../../hooks/useFollow';
-import { useAgentCore } from '../../hooks/useAgentCore';
+import useAgentInvocation from '../../hooks/agentBuilder/useAgentInvocation';
+import { agentModelId, agentSystemPrompt } from '../../utils/agentInvocation';
 import { MODELS } from '../../hooks/useModel';
 import useFiles from '../../hooks/useFiles';
 import { AgentConfiguration } from 'generative-ai-use-cases';
@@ -21,6 +22,7 @@ import Select from '../Select';
 import useDropOverlay from '../../hooks/useDropOverlay';
 import useAcceptedExtensions from '../../hooks/useAcceptedExtensions';
 import { agentCoreFileLimit } from '../../utils/fileLimit';
+import { fileLimitForModel } from '../../utils/MediaUtils';
 
 interface AgentChatProps {
   agent: AgentConfiguration;
@@ -42,6 +44,9 @@ interface AgentChatProps {
 const webSearchEnabledByDeployment =
   import.meta.env.VITE_APP_AGENT_CORE_AGENT_BUILDER_WEB_SEARCH_ENABLED ===
   'true';
+// Document search needs the Knowledge Base of the RAG chat (#1870)
+const documentSearchEnabledByDeployment =
+  import.meta.env.VITE_APP_RAG_KNOWLEDGE_BASE_ENABLED === 'true';
 
 const AgentChatUnified: React.FC<AgentChatProps> = ({
   agent,
@@ -69,12 +74,13 @@ const AgentChatUnified: React.FC<AgentChatProps> = ({
     isEmpty: chatIsEmpty,
     clear: clearChat,
     loading: chatLoading,
-    invokeAgentRuntime,
-    getAgentBuilderRuntime,
+    writing: chatWriting,
+    stop,
+    invokeAgent,
     updateSystemContext,
     getModelId,
     setModelId,
-  } = useAgentCore(pathname);
+  } = useAgentInvocation(pathname);
 
   const [chatContent, setChatContent] = useState('');
   const [initialized, setInitialized] = useState(false);
@@ -89,8 +95,7 @@ const AgentChatUnified: React.FC<AgentChatProps> = ({
   // Initialize model ID when agent is loaded
   useEffect(() => {
     if (agent && availableModels.length > 0) {
-      const agentModelId = agent.modelId || availableModels[0];
-      setModelId(agentModelId);
+      setModelId(agentModelId(agent, availableModels));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent?.modelId, availableModels]);
@@ -100,15 +105,7 @@ const AgentChatUnified: React.FC<AgentChatProps> = ({
     if (!initialized && agent) {
       console.log('Initializing agent chat:', agent.name);
 
-      // Set the system context to the agent's system prompt
-      const systemPrompt = `${agent.systemPrompt || 'You are a helpful assistant.'}
-
-Agent Name: ${agent.name}
-Agent Description: ${agent.description || 'No description provided'}
-
-Please respond as this agent with the specified behavior and personality.`;
-
-      updateSystemContext(systemPrompt);
+      updateSystemContext(agentSystemPrompt(agent));
       setInitialized(true);
       handleResetChat();
     }
@@ -120,20 +117,23 @@ Please respond as this agent with the specified behavior and personality.`;
     if (initialized && agent) {
       console.log('Updating agent context:', agent.name);
 
-      const systemPrompt = `${agent.systemPrompt || 'You are a helpful assistant.'}
-
-Agent Name: ${agent.name}
-Agent Description: ${agent.description || 'No description provided'}
-
-Please respond as this agent with the specified behavior and personality.`;
-
-      updateSystemContext(systemPrompt);
+      updateSystemContext(agentSystemPrompt(agent));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent?.name, agent?.description, agent?.systemPrompt, initialized]);
 
+  const fileLimit = useMemo(
+    () =>
+      fileLimitForModel(
+        agentCoreFileLimit,
+        modelId,
+        MODELS.getModelMetadata(modelId).flags.maxImageCount
+      ),
+    [modelId]
+  );
+
   // Accept file types based on model
-  const accept = useAcceptedExtensions(agentCoreFileLimit, modelId);
+  const accept = useAcceptedExtensions(fileLimit, modelId);
 
   // File upload enabled
   const fileUpload = useMemo(() => {
@@ -148,11 +148,6 @@ Please respond as this agent with the specified behavior and personality.`;
     }
 
     try {
-      const agentBuilderRuntime = getAgentBuilderRuntime();
-      if (!agentBuilderRuntime) {
-        throw new Error('No AgentBuilder runtime available');
-      }
-
       console.log('Sending message with agent:', agent.name);
       console.log('Using sessionId:', sessionId);
       console.log('MCP servers count:', agent.mcpServers?.length || 0);
@@ -167,20 +162,13 @@ Please respond as this agent with the specified behavior and personality.`;
           ? uploadedFileObjects.map((uploadedFile) => uploadedFile.file)
           : undefined;
 
-      // Use AgentCore's invokeAgentRuntime with MCP servers
-      invokeAgentRuntime(
-        agentBuilderRuntime.arn,
+      invokeAgent({
+        agent,
         sessionId,
-        chatContent,
-        'DEFAULT',
-        filesToSend,
-        'current-user',
-        agent.mcpServers,
-        agent.agentId,
+        prompt: chatContent,
+        files: filesToSend,
         modelId,
-        agent.codeExecutionEnabled ?? false,
-        agent.webSearchEnabled ?? false
-      );
+      });
 
       setChatContent('');
       clearFiles();
@@ -197,8 +185,7 @@ Please respond as this agent with the specified behavior and personality.`;
     modelId,
     chatLoading,
     setFollowing,
-    invokeAgentRuntime,
-    getAgentBuilderRuntime,
+    invokeAgent,
     sessionId,
     uploadedFiles,
     clearFiles,
@@ -212,8 +199,8 @@ Please respond as this agent with the specified behavior and personality.`;
 
   // Drop overlay; see useDropOverlay for why it closes on its own.
   const onDropFiles = useCallback(
-    (files: File[]) => uploadFiles(files, agentCoreFileLimit, accept),
-    [uploadFiles, accept]
+    (files: File[]) => uploadFiles(files, fileLimit, accept),
+    [uploadFiles, fileLimit, accept]
   );
   const { isOver, hideOverlay, handleDragOver, handleDragLeave, handleDrop } =
     useDropOverlay(onDropFiles);
@@ -278,6 +265,8 @@ Please respond as this agent with the specified behavior and personality.`;
           {/* Agent Capabilities */}
           {(agent.codeExecutionEnabled ||
             (webSearchEnabledByDeployment && agent.webSearchEnabled) ||
+            (documentSearchEnabledByDeployment &&
+              agent.documentSearchEnabled) ||
             (agent.mcpServers && agent.mcpServers.length > 0)) && (
             <div className="flex flex-wrap justify-center gap-2">
               {/* Code Execution - only show when enabled */}
@@ -293,6 +282,14 @@ Please respond as this agent with the specified behavior and personality.`;
                   {t('agent_builder.web_search')}
                 </span>
               )}
+
+              {/* Document Search - only show when enabled for the agent and the deployment */}
+              {documentSearchEnabledByDeployment &&
+                agent.documentSearchEnabled && (
+                  <span className="inline-block rounded bg-green-100 px-2 py-1 text-xs font-medium text-green-800">
+                    {t('agent_builder.document_search')}
+                  </span>
+                )}
 
               {/* MCP Server List */}
               {agent.mcpServers &&
@@ -407,15 +404,18 @@ Please respond as this agent with the specified behavior and personality.`;
           {/* Input Area */}
           <div className="border-t border-gray-200 p-4">
             <InputChatContent
+              voiceInput
               content={chatContent}
-              disabled={chatLoading}
+              disabled={chatLoading && !chatWriting}
               onChangeContent={setChatContent}
               resetDisabled={chatIsEmpty}
               isEmpty={chatIsEmpty}
-              onSend={handleSendMessage}
+              // Once the answer is being written, the button stops it
+              onSend={chatLoading ? stop : handleSendMessage}
+              canStop={chatWriting}
               onReset={handleResetChat}
               fileUpload={fileUpload}
-              fileLimit={agentCoreFileLimit}
+              fileLimit={fileLimit}
               accept={accept}
               fullWidth={true}
             />
@@ -448,17 +448,19 @@ Please respond as this agent with the specified behavior and personality.`;
       )}
 
       {/* Input Area */}
-      <div className="fixed bottom-0 z-0 flex w-full flex-col items-center justify-center lg:pr-[var(--sidebar-w,16rem)] print:hidden">
+      <div className="pointer-events-none fixed bottom-0 z-0 flex w-full flex-col items-center justify-center lg:pr-[var(--sidebar-w,16rem)] print:hidden [&>*]:pointer-events-auto">
         <InputChatContent
+          voiceInput
           content={chatContent}
-          disabled={chatLoading}
+          disabled={chatLoading && !chatWriting}
           onChangeContent={setChatContent}
           resetDisabled={chatIsEmpty}
           isEmpty={chatIsEmpty}
-          onSend={handleSendMessage}
+          onSend={chatLoading ? stop : handleSendMessage}
+          canStop={chatWriting}
           onReset={handleResetChat}
           fileUpload={fileUpload}
-          fileLimit={agentCoreFileLimit}
+          fileLimit={fileLimit}
           accept={accept}
         />
       </div>

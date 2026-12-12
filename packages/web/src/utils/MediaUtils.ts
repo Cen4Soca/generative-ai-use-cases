@@ -9,6 +9,7 @@ import {
   extensionToMimeType,
 } from '@generative-ai-use-cases/common';
 import { fileTypeFromBuffer, fileTypeFromStream } from 'file-type';
+import { FileLimit } from 'generative-ai-use-cases';
 
 // Sets of supported MIME types
 const imageMimeTypeSet = new Set(Object.values(ImageMimeType));
@@ -75,4 +76,39 @@ export const validateMimeTypeAndExtension = (
     return extensions.includes(ext.toLowerCase()) || false;
   }
   return false; // MIME type is not supported
+};
+
+// Bedrock reads PDFs over 4.5 MB only for Claude 4 and later and Amazon Nova.
+// Other models reject them with "The maximum document size is 4.5 MB".
+const LARGE_PDF_CLAUDE = /\banthropic\.claude-(?!3-)/;
+const NOVA = /\bamazon\.nova-/;
+
+// Nova rejects a file over 25 MB as base64, which is 18.75 MB before encoding (#1922)
+const NOVA_MAX_PDF_FILE_SIZE_MB = 18.7;
+
+const largePdfLimitMB = (base: FileLimit, modelId: string) => {
+  if (LARGE_PDF_CLAUDE.test(modelId)) return base.maxPdfFileSizeMB;
+  if (NOVA.test(modelId) && base.maxPdfFileSizeMB)
+    return Math.min(base.maxPdfFileSizeMB, NOVA_MAX_PDF_FILE_SIZE_MB);
+  return undefined;
+};
+
+// The file limits for one model: its image count limit (FeatureFlags
+// maxImageCount), and the larger PDF limit only when the model accepts it.
+export const fileLimitForModel = (
+  base: FileLimit,
+  modelId: string,
+  maxImageCount: number | undefined
+): FileLimit => {
+  const maxImageFileCount = Math.min(
+    base.maxImageFileCount,
+    maxImageCount ?? Infinity
+  );
+  const maxPdfFileSizeMB = largePdfLimitMB(base, modelId);
+  if (
+    maxImageFileCount === base.maxImageFileCount &&
+    maxPdfFileSizeMB === base.maxPdfFileSizeMB
+  )
+    return base;
+  return { ...base, maxImageFileCount, maxPdfFileSizeMB };
 };

@@ -17,6 +17,7 @@ import ButtonIcon from '../components/ButtonIcon';
 import useDropOverlay from '../hooks/useDropOverlay';
 import useAcceptedExtensions from '../hooks/useAcceptedExtensions';
 import { agentCoreFileLimit } from '../utils/fileLimit';
+import { fileLimitForModel } from '../utils/MediaUtils';
 
 // State management with zustand
 type StateType = {
@@ -55,6 +56,8 @@ const AgentCorePage: React.FC = () => {
     isEmpty,
     clear,
     loading,
+    writing,
+    stop,
     invokeAgentRuntime,
     getGenericRuntime,
     getAllAvailableRuntimes,
@@ -76,7 +79,6 @@ const AgentCorePage: React.FC = () => {
 
   const [selectedArn, setSelectedArn] = useState('');
   const [sessionId] = useState(uuidv4());
-  const [writing, setWriting] = useState(false);
 
   const { clear: clearFiles, uploadFiles, uploadedFiles } = useFiles(pathname);
 
@@ -100,8 +102,18 @@ const AgentCorePage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [availableModels]);
 
+  const fileLimit = useMemo(
+    () =>
+      fileLimitForModel(
+        agentCoreFileLimit,
+        modelId,
+        MODELS.getModelMetadata(modelId).flags.maxImageCount
+      ),
+    [modelId]
+  );
+
   // Accept file types based on model
-  const accept = useAcceptedExtensions(agentCoreFileLimit, modelId);
+  const accept = useAcceptedExtensions(fileLimit, modelId);
 
   // File upload enabled
   const fileUpload = useMemo(() => {
@@ -113,7 +125,6 @@ const AgentCorePage: React.FC = () => {
     if (!content || !selectedArn || loading) return;
 
     setFollowing(true);
-    setWriting(true);
 
     try {
       // Get uploaded files from the useFiles hook
@@ -126,18 +137,16 @@ const AgentCorePage: React.FC = () => {
           : undefined;
 
       // Invoke agent runtime with content and files
-      invokeAgentRuntime(
-        selectedArn,
+      invokeAgentRuntime({
+        agentRuntimeArn: selectedArn,
         sessionId,
-        content,
-        'DEFAULT',
-        filesToSend
-      );
+        prompt: content,
+        files: filesToSend,
+      });
       setContent('');
       clearFiles();
     } catch (error) {
       console.error('Error sending message:', error);
-      setWriting(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -158,16 +167,15 @@ const AgentCorePage: React.FC = () => {
     clearFiles();
   }, [clear, clearFiles, setContent]);
 
-  // Handle stop generation
+  // Stop the answer being written; what was written so far is kept
   const onStop = useCallback(() => {
-    setWriting(false);
-    // Note: AgentCore doesn't have a direct forceToStop method, so we just update the UI state
-  }, []);
+    stop();
+  }, [stop]);
 
   // Drop overlay; see useDropOverlay for why it closes on its own.
   const onDropFiles = useCallback(
-    (files: File[]) => uploadFiles(files, agentCoreFileLimit, accept),
-    [uploadFiles, accept]
+    (files: File[]) => uploadFiles(files, fileLimit, accept),
+    [uploadFiles, fileLimit, accept]
   );
   const { isOver, hideOverlay, handleDragOver, handleDragLeave, handleDrop } =
     useDropOverlay(onDropFiles);
@@ -346,8 +354,9 @@ const AgentCorePage: React.FC = () => {
         </div>
 
         {/* Input Area */}
-        <div className="fixed bottom-0 z-0 flex w-full flex-col items-center justify-center lg:pr-[var(--sidebar-w,16rem)] print:hidden">
+        <div className="pointer-events-none fixed bottom-0 z-0 flex w-full flex-col items-center justify-center lg:pr-[var(--sidebar-w,16rem)] print:hidden [&>*]:pointer-events-auto">
           <InputChatContent
+            voiceInput
             content={content}
             disabled={loading && !writing}
             onChangeContent={setContent}
@@ -362,7 +371,7 @@ const AgentCorePage: React.FC = () => {
             }}
             onReset={onReset}
             fileUpload={fileUpload}
-            fileLimit={agentCoreFileLimit}
+            fileLimit={fileLimit}
             accept={accept}
             canStop={writing}
           />

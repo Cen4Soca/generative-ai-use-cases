@@ -142,6 +142,17 @@ Use `ragKnowledgeBaseStorageType` to select the vector store backend. (Default i
 
 - `opensearch`: Use OpenSearch Serverless (existing behavior)
 - `s3vectors`: Use Amazon S3 Vectors (low cost, no fixed fees)
+- `managed`: Use an Amazon Bedrock Managed Knowledge Base (no vector store; Bedrock manages the embedding and reranking models)
+
+With `managed`, no vector store (OpenSearch Serverless / S3 Vectors) is created, and Bedrock stores the vectors, embeds the documents, and runs hybrid search and reranking ([Build a managed knowledge base](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-build-managed.html)). Note the following.
+
+- `embeddingModelId` is not used. Enabling `ragKnowledgeBaseAdvancedParsing`, `ragKnowledgeBaseBinaryVector` or `ragKnowledgeBaseStandbyReplicas` fails the deployment (document parsing is built into the managed knowledge base)
+- The metadata filters `startsWith` and `stringContains` are not supported, and the RAG chat filter does not offer them. Implicit filters (`implicitFilters`) are not used
+- Metadata values can be strings, numbers and string lists only. A document whose metadata file has a boolean (`true` / `false`) fails to ingest. The sample documents are uploaded without their boolean attribute (`is_public`), and the RAG chat does not show boolean filters
+- When `rerankingModelId` is set, that model is used instead of the built-in reranking
+- With `ragKnowledgeBaseSyncSchedule: 'daily'`, the data source syncs automatically once a day (at an off-peak time AWS chooses; the time cannot be set), so documents added to, changed in or removed from S3 are picked up without starting a sync by hand. The default is `'none'` (no automatic sync)
+- It is available in a limited set of Regions. `modelRegion` must be one of the [supported Regions](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-regions.html). In AWS GovCloud (US-West), the service-managed embedding model is not available, so this setting cannot create one there
+- Changing the type (from `opensearch` / `s3vectors` to `managed`, or back) recreates the knowledge base, so its data is ingested again
 
 **Edit [parameter.ts](/packages/cdk/parameter.ts)**
 
@@ -150,7 +161,7 @@ Use `ragKnowledgeBaseStorageType` to select the vector store backend. (Default i
 const envs: Record<string, Partial<StackInput>> = {
   dev: {
     ragKnowledgeBaseEnabled: true,
-    ragKnowledgeBaseStorageType: 'opensearch', // 'opensearch' or 's3vectors'
+    ragKnowledgeBaseStorageType: 'opensearch', // 'opensearch', 's3vectors' or 'managed'
     ragKnowledgeBaseId: 'XXXXXXXXXX',
     ragKnowledgeBaseStandbyReplicas: false,
     ragKnowledgeBaseAdvancedParsing: false,
@@ -466,7 +477,7 @@ The Research Agent provides advanced research capabilities using web search and 
 
 #### Prerequisites
 
-- **Brave Search API Key (Required)**: Obtain from AWS Marketplace
+- **Web search**: A Brave Search API key (obtain from AWS Marketplace), or `researchAgentWebSearchEnabled: true` for the AgentCore Web Search Tool, which needs no API key
 - **Tavily API Key (Optional)**: For additional search capabilities
 
 > [!TIP]
@@ -480,9 +491,17 @@ const envs: Record<string, Partial<StackInput>> = {
     researchAgentEnabled: true,
     researchAgentBraveApiKey: 'YOUR_BRAVE_API_KEY',
     researchAgentTavilyApiKey: '', // Optional
+    researchAgentWebSearchEnabled: true, // Optional
+    researchAgentWebSearchExcludeDomains: ['example.com'], // Optional
   },
 };
 ```
+
+- `researchAgentWebSearchEnabled`: Adds a web search tool that uses the Amazon Bedrock AgentCore Web Search Tool, alongside Brave Search and Tavily. No API key is needed, and search queries are processed within AWS.
+- `researchAgentWebSearchExcludeDomains`: Domains excluded from the web search results. They apply to every search, and the agent cannot change them.
+
+> [!NOTE]
+> The Regions and pricing of the Web Search Tool are the same as in [Enabling the Web Search Tool](#enabling-the-web-search-tool) of the Agent Builder. The Research Agent's runtime must be in a supported Region.
 
 For detailed instructions, see the [Research Agent Deployment Guide](./DEPLOY_RESEARCH_USECASE.md).
 
@@ -727,6 +746,14 @@ const envs: Record<string, Partial<StackInput>> = {
   },
 };
 ```
+
+#### Document search tool
+
+With both `agentBuilderEnabled` and `ragKnowledgeBaseEnabled`, the agent settings offer "Enabling document search". An agent with it on searches the documents of the RAG chat (Knowledge Base) only when a question needs them, and cites them as Markdown links. There is nothing else to configure.
+
+- The search runs in a GenU Lambda function and always applies the same filters as the RAG chat (`hiddenStaticExplicitFilters` and the filters built from the user's id token). An agent finds only the documents that its user may see in the RAG chat, also when another user uses a public agent
+- The AgentCore runtime calls the function with the user's id token. The runtime has no permission to search the Knowledge Base itself
+- Cited links work as in the RAG chat and open the documents
 
 ### Enabling Voice Chat Use Case
 
@@ -984,6 +1011,7 @@ This solution supports the following text generation models. `{global|us|eu}.mod
 "{us|eu|apac}.amazon.nova-micro-v1:0",
 "us.amazon.nova-premier-v1:0",
 "{us|jp|global}.amazon.nova-2-lite-v1:0",
+"{global|us}.amazon.ergo-1.0",
 "meta.llama3-8b-instruct-v1:0",
 "meta.llama3-70b-instruct-v1:0",
 "meta.llama3-1-8b-instruct-v1:0",
@@ -1527,6 +1555,25 @@ EventBridge rules are used for scheduling, and Step Functions for process contro
 >   - When creating a stack (executing cdk:deploy when GenerativeAiUseCasesStack doesn't exist), if `ragEnabled` is `true`, a Kendra index is created. Even if schedule times are set, the index is created. The index remains created until the next deletion schedule time.
 > - Currently, there's no feature to notify of startup/shutdown errors.
 > - Each time the index is recreated, the IndexId and DataSourceId change. If other services reference these, you'll need to adapt to these changes.
+
+### Delete Files After a Number of Days
+
+Set `fileExpirationDays` to delete the files users add or generate from S3 after that many days (an S3 lifecycle rule). Without it, files are kept, as before.
+
+- Covered: the files under `users/` in the file bucket (`APIFileBucket…` in `GenerativeAiUseCasesStack`): chat attachments, audio for transcription, generated videos and files returned by agents. Also the transcription buckets and the temporary bucket of video generation
+- Days are counted from when a file was stored, not from when a chat last used it
+- An expired file no longer opens from earlier chats. Sending again in such a chat fails with an error that an attachment cannot be read; attach the file again in a new chat
+- Files stored outside `users/` by earlier versions are not covered. See the migration item in the [release notes](./RELEASE_NOTES.md)
+- Chat history in DynamoDB is not deleted
+
+```typescript
+// parameter.ts
+const envs: Record<string, Partial<StackInput>> = {
+  dev: {
+    fileExpirationDays: 90,
+  },
+};
+```
 
 ### How to Set Tags
 

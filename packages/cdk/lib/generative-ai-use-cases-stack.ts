@@ -18,6 +18,7 @@ import { CfnWebACLAssociation } from 'aws-cdk-lib/aws-wafv2';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import { ICertificate } from 'aws-cdk-lib/aws-certificatemanager';
 import { ProcessedStackInput } from './stack-input';
+import { expireUserFiles } from './utils/file-expiration';
 import {
   InterfaceVpcEndpoint,
   IVpc,
@@ -28,7 +29,10 @@ import { Bucket } from 'aws-cdk-lib/aws-s3';
 import { AgentCoreStack } from './agent-core-stack';
 import { ResearchAgentCoreStack } from './research-agent-core-stack';
 import { ClosedNetworkStack } from './closed-network-stack';
-import { closedNetworkWebConfig } from './utils/closed-network';
+import {
+  closedNetworkWebConfig,
+  requiredClosedNetworkVpcEndpoints,
+} from './utils/closed-network';
 import * as path from 'path';
 import { StackOutputs } from './construct/stack-outputs';
 import { REMOTE_OUTPUT_KEYS } from './remote-output-keys';
@@ -255,6 +259,10 @@ export class GenerativeAiUseCasesStack extends Stack {
       table: database.table,
       statsTable: database.statsTable,
       knowledgeBaseId: params.ragKnowledgeBaseId || props.knowledgeBaseId,
+      agentDocumentSearchEnabled:
+        params.agentBuilderEnabled &&
+        params.ragKnowledgeBaseEnabled &&
+        !!props.agentCoreStack?.runtimeRole,
       agents: agentsJson,
       guardrailIdentify: props.guardrailIdentifier,
       guardrailVersion: props.guardrailVersion,
@@ -293,6 +301,12 @@ export class GenerativeAiUseCasesStack extends Stack {
       dataSourcePrefix: rag?.dataSourcePrefix,
     });
 
+    // Delete files users added or generated after the configured days
+    expireUserFiles(params.fileExpirationDays, api.fileBucket, [
+      transcribe.audioBucket,
+      transcribe.transcriptBucket,
+    ]);
+
     // AgentCore runtimes store output files in the file bucket under the
     // caller's prefix. Their stack is deployed before this one, so the user
     // pool (to verify the caller's id token) and the bucket are published in
@@ -306,7 +320,16 @@ export class GenerativeAiUseCasesStack extends Stack {
           userPoolClientId: auth.client.userPoolClientId,
           fileBucket: api.fileBucket.bucketName,
           fileBucketRegion: this.region,
+          ...(api.agentDocumentSearchFunction && {
+            documentSearchFunction: api.agentDocumentSearchFunction.functionArn,
+          }),
         }),
+      });
+      // Agents search documents through this function with the caller's id
+      // token (#1870)
+      api.agentDocumentSearchFunction?.addPermission('AgentCoreRuntimeInvoke', {
+        principal: new ArnPrincipal(agentCoreRuntimeRole.roleArn),
+        action: 'lambda:InvokeFunction',
       });
       api.fileBucket.addToResourcePolicy(
         new PolicyStatement({
@@ -386,6 +409,9 @@ export class GenerativeAiUseCasesStack extends Stack {
       hiddenUseCases: params.hiddenUseCases,
       imageGenerationModelIds: api.imageGenerationModelIds,
       videoGenerationModelIds: api.videoGenerationModelIds,
+      vpcEndpointNames: params.closedNetworkMode
+        ? requiredClosedNetworkVpcEndpoints(params)
+        : [],
     });
     const web = new Web(this, 'Api', {
       // Auth
@@ -454,6 +480,7 @@ export class GenerativeAiUseCasesStack extends Stack {
         : undefined,
       // Frontend
       hiddenUseCases: webConfig.hiddenUseCases,
+      voiceInputEnabled: webConfig.voiceInputEnabled,
       // Custom Domain
       cert: props.cert,
       hostName: params.hostName,
@@ -602,6 +629,10 @@ export class GenerativeAiUseCasesStack extends Stack {
 
     new CfnOutput(this, 'HiddenUseCases', {
       value: JSON.stringify(webConfig.hiddenUseCases),
+    });
+
+    new CfnOutput(this, 'VoiceInputEnabled', {
+      value: webConfig.voiceInputEnabled.toString(),
     });
 
     new CfnOutput(this, 'SpeechToSpeechNamespace', {

@@ -9,6 +9,7 @@ import MCPServerManager from './MCPServerManager';
 import ModalDialog from '../ModalDialog';
 import { MODELS } from '../../hooks/useModel';
 import { AgentConfiguration } from 'generative-ai-use-cases';
+import { toAgentFormData } from '../../utils/agentFormData';
 import usePromptGeneration from '../../hooks/usePromptGeneration';
 import useMCPServers from '../../hooks/useMCPServers';
 import { PiSparkle, PiStop } from 'react-icons/pi';
@@ -21,6 +22,7 @@ export interface AgentFormData {
   mcpServers: string[];
   codeExecutionEnabled: boolean;
   webSearchEnabled: boolean;
+  documentSearchEnabled: boolean;
   isPublic: boolean;
   tags: string[];
 }
@@ -52,6 +54,10 @@ const AgentForm: React.FC<AgentFormProps> = ({
     import.meta.env.VITE_APP_AGENT_CORE_AGENT_BUILDER_WEB_SEARCH_ENABLED ===
     'true';
 
+  // Document search needs the Knowledge Base of the RAG chat (#1870)
+  const documentSearchEnabledByDeployment =
+    import.meta.env.VITE_APP_RAG_KNOWLEDGE_BASE_ENABLED === 'true';
+
   // Built-in tools offered to the AI so that it can suggest them.
   // Add an entry here when a new built-in tool is introduced.
   const availableBuiltInTools = useMemo(
@@ -70,23 +76,26 @@ const AgentForm: React.FC<AgentFormProps> = ({
             },
           ]
         : []),
+      ...(documentSearchEnabledByDeployment
+        ? [
+            {
+              id: 'documentSearch',
+              name: t('agent_builder.document_search'),
+              description: t('agent_builder.document_search_description'),
+            },
+          ]
+        : []),
     ],
-    [t, webSearchEnabledByDeployment]
+    [t, webSearchEnabledByDeployment, documentSearchEnabledByDeployment]
   );
 
   // Form state
-  const [formData, setFormData] = useState<AgentFormData>({
-    name: '',
-    description: '',
-    systemPrompt: '',
-    modelId:
-      availableModels[0] || 'us.anthropic.claude-3-5-sonnet-20241022-v2:0',
-    mcpServers: [],
-    codeExecutionEnabled: false,
-    webSearchEnabled: false,
-    isPublic: false,
-    tags: [],
-  });
+  const [formData, setFormData] = useState<AgentFormData>(() =>
+    toAgentFormData(
+      {},
+      availableModels[0] || 'us.anthropic.claude-3-5-sonnet-20241022-v2:0'
+    )
+  );
 
   const [tagsInput, setTagsInput] = useState('');
   const [showOverwriteDialog, setShowOverwriteDialog] = useState(false);
@@ -133,9 +142,16 @@ const AgentForm: React.FC<AgentFormProps> = ({
         webSearchEnabled:
           webSearchEnabledByDeployment &&
           suggestedBuiltInTools.includes('webSearch'),
+        documentSearchEnabled:
+          documentSearchEnabledByDeployment &&
+          suggestedBuiltInTools.includes('documentSearch'),
       }));
     }
-  }, [suggestedBuiltInTools, webSearchEnabledByDeployment]);
+  }, [
+    suggestedBuiltInTools,
+    webSearchEnabledByDeployment,
+    documentSearchEnabledByDeployment,
+  ]);
 
   // Update formData.modelId when availableModels becomes available
   useEffect(() => {
@@ -150,17 +166,7 @@ const AgentForm: React.FC<AgentFormProps> = ({
   // Load initial data when provided
   useEffect(() => {
     if (initialData) {
-      setFormData({
-        name: initialData.name || '',
-        description: initialData.description || '',
-        systemPrompt: initialData.systemPrompt || '',
-        modelId: initialData.modelId || availableModels[0] || '',
-        mcpServers: initialData.mcpServers || [],
-        codeExecutionEnabled: initialData.codeExecutionEnabled || false,
-        webSearchEnabled: initialData.webSearchEnabled || false,
-        isPublic: initialData.isPublic || false,
-        tags: initialData.tags || [],
-      });
+      setFormData(toAgentFormData(initialData, availableModels[0] || ''));
       setTagsInput((initialData.tags || []).join(', '));
     }
   }, [initialData, availableModels]);
@@ -433,6 +439,33 @@ const AgentForm: React.FC<AgentFormProps> = ({
                 </label>
                 <p className="mt-1 text-xs text-gray-500">
                   {t('agent_builder.web_search_description')}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {documentSearchEnabledByDeployment && (
+            <div className="flex items-start space-x-3">
+              <input
+                type="checkbox"
+                id="documentSearchEnabled"
+                checked={formData.documentSearchEnabled}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    documentSearchEnabled: e.target.checked,
+                  })
+                }
+                className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              />
+              <div className="flex-1">
+                <label
+                  htmlFor="documentSearchEnabled"
+                  className="block cursor-pointer text-sm font-medium text-gray-700">
+                  {t('agent_builder.enable_document_search')}
+                </label>
+                <p className="mt-1 text-xs text-gray-500">
+                  {t('agent_builder.document_search_description')}
                 </p>
               </div>
             </div>

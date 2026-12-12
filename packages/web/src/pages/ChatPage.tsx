@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import InputChatContent from '../components/InputChatContent';
 import useChat from '../hooks/useChat';
 import useChatApi from '../hooks/useChatApi';
@@ -33,6 +33,9 @@ import { create } from 'zustand';
 import BedrockIcon from '../assets/bedrock.svg?react';
 import { ChatPageQueryParams } from '../@types/navigate';
 import { MODELS } from '../hooks/useModel';
+import { modelMetadata } from '@generative-ai-use-cases/common';
+import ContextGauge from '../components/ContextGauge';
+import { contextUsage } from '../utils/contextUsage';
 import { getPrompter } from '../prompts';
 import { withCurrentDate } from '../utils/currentDate';
 import queryString from 'query-string';
@@ -43,15 +46,17 @@ import {
   FileLimit,
   SystemContext,
 } from 'generative-ai-use-cases';
+import { isTextExtractedDocument } from '@generative-ai-use-cases/common';
 import ModelParameters from '../components/ModelParameters';
-import { AcceptedDotExtensions } from '../utils/MediaUtils';
+import { AcceptedDotExtensions, fileLimitForModel } from '../utils/MediaUtils';
 import { useTranslation } from 'react-i18next';
 import useAcceptedExtensions from '../hooks/useAcceptedExtensions';
 
 // File size limits for Chat (Lambda route: browser → Lambda → Bedrock Converse API)
 // - The browser sends the S3 URL of each image and document, and the Lambda
 //   function reads them, so files are not bound by its 6MB payload limit
-// - Bedrock Converse API document limit: 4.5MB per document, except PDFs
+// - Bedrock Converse API document limit: 4.5MB per document, except PDFs for
+//   Claude 4 and later and Amazon Nova (fileLimitForModel)
 // - Bedrock rejects a request whose attachments add up to about 23MB, past
 //   turns included; the Lambda function stops it first (utils/attachments.ts)
 const DEFAULT_MAX_IMAGE_COUNT = 20;
@@ -222,27 +227,36 @@ const ChatPage: React.FC = () => {
     }
   }, [chatId, getChatTitle, t]);
 
-  // Adjust the image count limit based on the selected model's capabilities.
-  // Some models accept fewer images than the Converse API default of 20.
-  const fileLimit = useMemo<FileLimit>(() => {
-    const maxImages =
-      MODELS.getModelMetadata(modelId).flags.maxImageCount ??
-      DEFAULT_MAX_IMAGE_COUNT;
-    if (maxImages === baseFileLimit.maxImageFileCount) return baseFileLimit;
-    return { ...baseFileLimit, maxImageFileCount: maxImages };
-  }, [modelId]);
+  // Adjust the image count and PDF size limits to the selected model.
+  // Some models accept fewer images than the Converse API default of 20, and
+  // only some accept PDFs over 4.5 MB (fileLimitForModel).
+  const fileLimit = useMemo<FileLimit>(
+    () =>
+      fileLimitForModel(
+        baseFileLimit,
+        modelId,
+        MODELS.getModelMetadata(modelId).flags.maxImageCount
+      ),
+    [modelId]
+  );
 
   const accept = useAcceptedExtensions(fileLimit, modelId);
   const fileUpload = useMemo(() => {
     return accept.length > 0;
   }, [accept]);
   // Documents attached earlier in this chat are sent again with every
-  // message, and Bedrock rejects a request with more than 5 documents (#1685)
+  // message, and Bedrock rejects a request with more than 5 documents (#1685).
+  // Word, Excel, text and the like are sent as their text, which does not
+  // count (#1820).
   const previousFileCount = useMemo(
     () =>
       rawMessages
         .flatMap((m) => m.extraData ?? [])
-        .filter((data) => data.type === 'file').length,
+        .filter(
+          (data) =>
+            data.type === 'file' &&
+            !isTextExtractedDocument(data.source.mediaType, data.name)
+        ).length,
     [rawMessages]
   );
   const chatFileLimit = useMemo(
@@ -446,6 +460,16 @@ const ChatPage: React.FC = () => {
     clear();
     setContent('');
   }, [clear, setContent]);
+
+  // From the context gauge of a saved chat (/chat/:chatId), which has no
+  // "Start over". /chat may still hold an earlier conversation, so empty it
+  // before going there.
+  const navigate = useNavigate();
+  const { clear: clearNewChat } = useChat('/chat');
+  const onNewChat = useCallback(() => {
+    clearNewChat();
+    navigate('/chat');
+  }, [clearNewChat, navigate]);
 
   const onStop = useCallback(() => {
     forceToStop();
@@ -766,7 +790,7 @@ const ChatPage: React.FC = () => {
           <ScrollTopBottom />
         </div>
 
-        <div className="fixed bottom-0 z-0 flex w-full flex-col items-center justify-center lg:pr-[var(--sidebar-w,16rem)] print:hidden">
+        <div className="pointer-events-none fixed bottom-0 z-0 flex w-full flex-col items-center justify-center lg:pr-[var(--sidebar-w,16rem)] print:hidden [&>*]:pointer-events-auto">
           {isEmpty && !loadingMessages && !chatId && (
             <ExpandableField
               label={t('chat.system_prompt')}
@@ -807,6 +831,15 @@ const ChatPage: React.FC = () => {
               </>
             </ExpandableField>
           )}
+          {!loading && (
+            <ContextGauge
+              usage={contextUsage(
+                rawMessages,
+                modelMetadata[modelId]?.contextWindow
+              )}
+              onNewChat={chatId ? onNewChat : undefined}
+            />
+          )}
           {!loading && getStopReason() === 'max_tokens' && (
             <div className="mb-2 flex justify-center">
               <Button onClick={onContinue}>{t('chat.continue_output')}</Button>
@@ -816,6 +849,7 @@ const ChatPage: React.FC = () => {
             content={content}
             disabled={loading && !writing}
             onChangeContent={setContent}
+            voiceInput
             resetDisabled={!!chatId}
             onSend={() => {
               if (!loading) {

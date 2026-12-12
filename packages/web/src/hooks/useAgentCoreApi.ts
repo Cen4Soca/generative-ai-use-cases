@@ -49,10 +49,16 @@ const idTokenRuntimeArns = new Set(
   ].filter((arn): arn is string => arn !== null)
 );
 
+// The answer being written in each conversation, so that it can be stopped
+// from any component of that conversation
+const answering = new Map<string, AbortController>();
+
 const useAgentCoreApi = (id: string) => {
   const {
     loading,
     setLoading,
+    writing,
+    setWriting,
     pushMessage,
     popMessage,
     createChatIfNotExist,
@@ -60,6 +66,7 @@ const useAgentCoreApi = (id: string) => {
     addMessageIdsToUnrecordedMessages,
     replaceMessages,
     setPredictedTitle,
+    moveAssistantTextToTrace,
   } = useChat(id);
   const { createMessages } = useChatApi();
 
@@ -81,6 +88,13 @@ const useAgentCoreApi = (id: string) => {
 
       const processed = processor.processEvent(eventText);
 
+      // Text written before a tool call is a note on the way: it moves from
+      // the answer to the trace, ahead of the call
+      if (processed?.moveToTrace) {
+        moveAssistantTextToTrace(processed.moveToTrace, processed.trace ?? '');
+        return;
+      }
+
       if (processed) {
         if (processed.text || processed.trace || processed.metadata) {
           addChunkToAssistantMessage(
@@ -92,7 +106,7 @@ const useAgentCoreApi = (id: string) => {
         }
       }
     },
-    [addChunkToAssistantMessage]
+    [addChunkToAssistantMessage, moveAssistantTextToTrace]
   );
 
   // Convert messages to Strands format
@@ -103,10 +117,29 @@ const useAgentCoreApi = (id: string) => {
     []
   );
 
+  // Save the new messages of the conversation to its history
+  const saveMessages = useCallback(async () => {
+    const chatId = await createChatIfNotExist();
+    await setPredictedTitle();
+    const toBeRecordedMessages = addMessageIdsToUnrecordedMessages();
+    const { messages } = await createMessages(chatId, {
+      messages: toBeRecordedMessages,
+    });
+    replaceMessages(messages);
+  }, [
+    createChatIfNotExist,
+    setPredictedTitle,
+    addMessageIdsToUnrecordedMessages,
+    createMessages,
+    replaceMessages,
+  ]);
+
   const postMessage = useCallback(
     async (req: AgentCoreRuntimeRequest) => {
       setLoading(true);
       let isFirstChunk = true;
+      const controller = new AbortController();
+      answering.set(id, controller);
 
       // Create a new stream processor for this request
       const processor = streamProcessor();
@@ -194,6 +227,10 @@ const useAgentCoreApi = (id: string) => {
           ...(req.webSearchEnabled !== undefined && {
             web_search_enabled: req.webSearchEnabled,
           }),
+          ...(isResearchAgent && { mode: req.mode }),
+          ...(req.documentSearchEnabled !== undefined && {
+            document_search_enabled: req.documentSearchEnabled,
+          }),
         };
 
         console.log(
@@ -216,7 +253,9 @@ const useAgentCoreApi = (id: string) => {
         };
 
         const command = new InvokeAgentRuntimeCommand(commandInput);
-        const response = await client.send(command);
+        const response = await client.send(command, {
+          abortSignal: controller.signal,
+        });
 
         // Handle streaming response
         const responseWithStream = response as unknown as {
@@ -232,9 +271,12 @@ const useAgentCoreApi = (id: string) => {
           if (Symbol.asyncIterator in stream) {
             // Handle as async iterable
             for await (const chunk of stream as AsyncIterable<Uint8Array>) {
+              // Stopped by the user: what was written so far is kept
+              if (controller.signal.aborted) break;
               if (isFirstChunk) {
                 popMessage(); // Remove loading message
                 pushMessage('assistant', '');
+                setWriting(true);
                 isFirstChunk = false;
               }
 
@@ -267,7 +309,7 @@ const useAgentCoreApi = (id: string) => {
             }
 
             // Process any remaining buffer content
-            if (buffer.trim()) {
+            if (buffer.trim() && !controller.signal.aborted) {
               let processedText = buffer;
               if (buffer.startsWith('data: ')) {
                 processedText = buffer.substring(6);
@@ -310,15 +352,15 @@ const useAgentCoreApi = (id: string) => {
           );
         }
 
-        // Save chat history
-        const chatId = await createChatIfNotExist();
-        await setPredictedTitle();
-        const toBeRecordedMessages = addMessageIdsToUnrecordedMessages();
-        const { messages } = await createMessages(chatId, {
-          messages: toBeRecordedMessages,
-        });
-        replaceMessages(messages);
+        await saveMessages();
       } catch (error) {
+        // Stopped while the answer was coming: keep and save what was written
+        if (controller.signal.aborted && !isFirstChunk) {
+          await saveMessages().catch((e) =>
+            console.error('Error saving the stopped answer:', e)
+          );
+          return;
+        }
         console.error('Error invoking AgentCore Runtime:', error);
         const errorMessage =
           error instanceof Error ? error.message : 'Unknown error occurred';
@@ -330,28 +372,35 @@ const useAgentCoreApi = (id: string) => {
           undefined
         );
       } finally {
+        if (answering.get(id) === controller) answering.delete(id);
+        setWriting(false);
         setLoading(false);
       }
     },
     [
+      id,
+      setWriting,
+      saveMessages,
       setLoading,
       streamProcessor,
       pushMessage,
       convertMessagesToStrandsFormat,
-      createChatIfNotExist,
-      setPredictedTitle,
-      addMessageIdsToUnrecordedMessages,
-      createMessages,
-      replaceMessages,
       popMessage,
       processChunk,
       addChunkToAssistantMessage,
     ]
   );
 
+  /** Stops the answer being written; what was written so far is kept. */
+  const stop = useCallback(() => {
+    answering.get(id)?.abort();
+  }, [id]);
+
   return {
     loading,
+    writing,
     postMessage,
+    stop,
     convertMessagesToStrandsFormat,
   };
 };

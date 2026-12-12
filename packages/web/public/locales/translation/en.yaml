@@ -69,9 +69,12 @@ agent_builder:
   description_label: Description
   description_placeholder: Describe what your agent does...
   description_too_long: Description must be 500 characters or less
+  document_search: Document search
+  document_search_description: 'Lets this agent search the documents of the RAG chat (Knowledge Base) when a question needs them, with the same access as the user, and cite them.'
   edit_agent: Edit Agent
   editor: Editor
   enable_code_execution: Enabling code execution
+  enable_document_search: Enabling document search
   enable_web_search: Enabling web search
   enter_agent_name: Enter the agent name
   enter_system_prompt: Enter a system prompt that defines the agent behavior
@@ -182,6 +185,11 @@ chart:
   zoom: Zoom chart
 chat:
   advanced_options: Advanced Options
+  context_gauge_critical: The conversation is almost at its limit.
+  context_gauge_help: "How much more this conversation can hold before it reaches the model's limit. Past messages and attachments are sent again with each message."
+  context_gauge_label: 'Conversation left: {{percent}}%'
+  context_gauge_new_chat: Start a new chat
+  context_gauge_warning: The conversation is getting long.
   continue_output: Continue output
   create_link: Create Link
   create_link_message: >-
@@ -198,11 +206,16 @@ chat:
   history: History
   history_last_30_days: Previous 30 days
   history_last_7_days: Previous 7 days
+  history_pinned: Pinned
   history_today: Today
   history_yesterday: Yesterday
   initialize: Initialize
+  more_actions: More actions
   open_link: Open Link
+  pin: Pin
+  pinned: Pinned
   prompt_examples: Prompt Examples
+  rename: Rename
   save: Save
   saved_system_prompts: Saved System Prompts
   search_by_title: Search by title
@@ -214,6 +227,7 @@ chat:
   show_system_prompt: Show system prompt
   system_prompt: System Prompt
   title: Chat
+  unpin: Unpin
   unset_default_system_prompt: Stop starting new chats with this system prompt
   view_prompt_examples: View Prompt Examples
 common:
@@ -680,6 +694,11 @@ inputs:
   model: Model
   reasoning: Extended thinking
   setting: Setting
+  voice_error_failed: Could not transcribe the recording. Please try again.
+  voice_error_micDenied: The microphone is not available. Allow microphone access in your browser.
+  voice_error_tooShort: The recording is too short. Please speak a little longer.
+  voice_input: Voice input
+  voice_stop: Stop recording and transcribe
 landing:
   alert:
     description: >-
@@ -904,6 +923,10 @@ language:
   th: Thai
   vi: Vietnamese
   zh: Chinese
+maintenance:
+  description: This environment is temporarily unavailable. Please try again later.
+  title: Under maintenance
+
 mcp_chat:
   loading_message: Connecting to MCP server. This may take some time. Please wait...
   title: MCP Chat
@@ -1108,6 +1131,7 @@ setting:
     show_email: Show Email
     show_tools: Show Tools
     show_use_case_builder: Show Use Case Builder
+    show_voice_input: Show Voice Input
     transcribe_languages: Auto-detect languages for speech recognition
     transcribe_languages_help: 'Languages to choose from when the speech recognition language is set to "auto" (meeting minutes, voice input, file transcription). Choose 2 to 5. The more languages you choose, the more often short utterances are misidentified.'
     typing_animation: Typing Animation
@@ -1164,6 +1188,21 @@ svg:
   show_code: Show Code
   show_preview: Show Preview
   svg_error: 'SVG output error: '
+trace_step:
+  current_time: Check the time
+  input: Input
+  other: 'Use {{tool}}'
+  prepare_tools: Get the tools ready
+  quoted: '“{{text}}”'
+  read_aws_docs: Read the AWS documentation
+  read_page: Read a page
+  run_code: Run code
+  running: Running
+  search_aws_docs: Search the AWS documentation
+  subagent: Ask a subagent
+  summary: 'Steps: {{count}}'
+  update_plan: Update the plan
+  web_search: Search the web
 transcribe:
   audio_source_lost: Transcription stopped because the audio source is no longer available
   detailed_parameters: Detailed parameters
@@ -1176,7 +1215,7 @@ transcribe:
   max_speakers: Max Speakers
   max_speakers_help: Maximum number of speakers to recognize
   mic_input: Microphone Input
-  reconnect_failed: Transcription stopped because reconnection failed. Please start recording again
+  reconnect_failed: Transcription stopped because reconnection failed. Please start the transcription again
   reconnecting: Transcription connection was interrupted. Reconnecting automatically
   result_placeholder: Speech recognition results will be displayed here
   screen_audio: Screen Audio
@@ -1188,8 +1227,8 @@ transcribe:
   select_input_method: Please select from microphone input or file upload
   speaker_names: Speaker names (comma separated)
   speaker_recognition: Speaker recognition
-  start_recording: Start Recording
-  stop_recording: Stop Recording
+  start_recording: Start Transcription
+  stop_recording: Stop Transcription
   supported_files: mp3, mp4, wav, flac, ogg, amr, webm, m4a files are available
   title: Speech Recognition
   voice_transcription: Voice Transcription
@@ -1281,16 +1320,17 @@ useCaseBuilder:
   enterPromptTemplate: Please enter a prompt template
   enterTitle: Please enter a title
   error:
-    duplicate_select_options: '{{select:{{label}}}} contains duplicate options.'
-    empty_select_options: '{{select:{{label}}}} contains empty options.'
+    duplicate_select_options: '{{placeholder}} contains duplicate options.'
+    empty_select_options: '{{placeholder}} contains empty options.'
+    invalid_kb_filter: 'The filter of retrieveKnowledgeBase{{label}} is not valid: {{message}}'
     missing_kb_text_form: >-
-      Please include a form {{text{{label}}}} in the prompt template to input
+      Please include a form {{placeholder}} in the prompt template to input
       the search query for Knowledge Base.
     missing_select_options: >-
       No options are set for {{select}}. Please set it like
       {{select:label:option1,option2}}
     missing_text_form: >-
-      Please include a form {{text{{label}}}} in the prompt template to input
+      Please include a form {{placeholder}} in the prompt template to input
       the search query for Amazon Kendra.
     rag_kendra_not_enabled: >-
       {{retrieveKendra}} is specified in the prompt template, but RAG Chat
@@ -1421,6 +1461,10 @@ useCaseBuilder:
         {{text:Question}}
         </Question>
       title: Simple RAG
+    retrieveKnowledgeBaseFilterDescription: >-
+      Add metadata JSON after the label to search only the documents whose metadata matches (see the examples below). A value alone means equals; an object of operators compares. The operators are equals, notEquals, greaterThan, greaterThanOrEquals, lessThan, lessThanOrEquals, in, notIn, startsWith, stringContains and listContains. Documents must meet every condition, on top of the filters the administrator has set.
+    retrieveKnowledgeBaseFilterExample:
+      title: Examples of filtering by metadata
     selectPlaceholderDescription: |-
       You are a specialist with expertise in AWS services.
 
@@ -1493,6 +1537,7 @@ useCaseBuilder:
   modelNotFixedDescription: Users can select which model to use in this use case.
   myUseCases: My Use Cases
   noMyUseCases: No My Use Cases
+  noPublicUseCases: No public use cases yet.
   noUpdateContent: No updates available
   noUserInput: >-
     The use case is not accepting user input. Please add a placeholder to the
@@ -1509,6 +1554,8 @@ useCaseBuilder:
   promptTemplatePlaceholder: >-
     Enter a prompt template. For how to write prompt templates, please refer to
     "Help" or "Sample Collection".
+  publicUseCases: Public Use Cases
+  publicUseCasesDescription: Use cases that users have shared. Everyone who can sign in to this application can use them.
   recentlyUsed: Recently Used
   resultPlaceholder: Results will appear here
   returnToTop: Return to Top
@@ -1702,6 +1749,7 @@ writer:
   saved: Saved
   saving: Saving...
   system: System
+  table: Table
   textEditorDescription: >-
     This editor can be used as a normal text editor. It supports basic
     formatting such as bold, italic, lists, and headings. It also displays the

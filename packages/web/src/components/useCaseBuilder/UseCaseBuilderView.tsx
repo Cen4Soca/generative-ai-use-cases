@@ -32,12 +32,16 @@ import {
   splitSelectOptions,
 } from '../../utils/UseCaseBuilderUtils';
 import useRagKnowledgeBaseApi from '../../hooks/useRagKnowledgeBaseApi';
+import { knowledgeBaseFiltersFromJson } from '@generative-ai-use-cases/common';
 import useRagApi from '../../hooks/useRagApi';
 import useFiles from '../../hooks/useFiles';
 import ZoomUpImage from '../ZoomUpImage';
 import ZoomUpVideo from '../ZoomUpVideo';
 import FileCard from '../FileCard';
-import { AcceptedDotExtensions } from '../../utils/MediaUtils';
+import {
+  AcceptedDotExtensions,
+  fileLimitForModel,
+} from '../../utils/MediaUtils';
 import { PiPaperclip, PiSpinnerGap } from 'react-icons/pi';
 import { useTranslation } from 'react-i18next';
 import useDropOverlay from '../../hooks/useDropOverlay';
@@ -258,19 +262,31 @@ const UseCaseBuilderView: React.FC<Props> = (props) => {
       if (!textForm) {
         tmpErrorMessages.push(
           t('useCaseBuilder.error.missing_text_form', {
-            label: item.label === NOLABEL ? '' : ':' + item.label,
+            placeholder: `{{text${item.label === NOLABEL ? '' : ':' + item.label}}}`,
           })
         );
       }
     }
 
     for (const item of retrieveKnowledgeBaseItems) {
+      if (item.filter) {
+        try {
+          knowledgeBaseFiltersFromJson(item.filter);
+        } catch (e) {
+          tmpErrorMessages.push(
+            t('useCaseBuilder.error.invalid_kb_filter', {
+              label: item.label === NOLABEL ? '' : ':' + item.label,
+              message: e instanceof Error ? e.message : String(e),
+            })
+          );
+        }
+      }
       const textForm = textFormItems.find((i) => i.label === item.label);
 
       if (!textForm) {
         tmpErrorMessages.push(
           t('useCaseBuilder.error.missing_kb_text_form', {
-            label: item.label === NOLABEL ? '' : ':' + item.label,
+            placeholder: `{{text${item.label === NOLABEL ? '' : ':' + item.label}}}`,
           })
         );
       }
@@ -286,7 +302,7 @@ const UseCaseBuilderView: React.FC<Props> = (props) => {
         if (emptyOptions.length > 0) {
           tmpErrorMessages.push(
             t('useCaseBuilder.error.empty_select_options', {
-              label: item.label,
+              placeholder: `{{select:${item.label}}}`,
             })
           );
         }
@@ -298,7 +314,7 @@ const UseCaseBuilderView: React.FC<Props> = (props) => {
         if (options.length !== uniqueOptions.length) {
           tmpErrorMessages.push(
             t('useCaseBuilder.error.duplicate_select_options', {
-              label: item.label,
+              placeholder: `{{select:${item.label}}}`,
             })
           );
         }
@@ -333,7 +349,9 @@ const UseCaseBuilderView: React.FC<Props> = (props) => {
       for (const item of sameLabelItems) {
         let placeholder;
 
-        if (item.label !== NOLABEL) {
+        if (item.placeholder) {
+          placeholder = item.placeholder;
+        } else if (item.label !== NOLABEL) {
           if (item.options) {
             placeholder = `{{${item.inputType}:${item.label}:${item.options}}}`;
           } else {
@@ -359,12 +377,16 @@ const UseCaseBuilderView: React.FC<Props> = (props) => {
             prompt = prompt.replace(new RegExp(placeholder, 'g'), '');
           }
         } else if (item.inputType === 'retrieveKnowledgeBase') {
+          // Replaced as a string: a filter's braces would be read as a pattern
           if (ragKnowledgeBaseEnabled && values[item.label].length > 0) {
-            const res = await retrieveKnowledgeBase(values[item.label]);
+            const res = await retrieveKnowledgeBase(
+              values[item.label],
+              item.filter ? JSON.parse(item.filter) : undefined
+            );
             const resJson = JSON.stringify(res.data.retrievalResults);
-            prompt = prompt.replace(new RegExp(placeholder, 'g'), resJson);
+            prompt = prompt.split(placeholder).join(resJson);
           } else {
-            prompt = prompt.replace(new RegExp(placeholder, 'g'), '');
+            prompt = prompt.split(placeholder).join('');
           }
         }
       }
@@ -424,13 +446,15 @@ const UseCaseBuilderView: React.FC<Props> = (props) => {
     [setValue]
   );
 
-  const fileLimit = useMemo<FileLimit>(() => {
-    const maxImages =
-      MODELS.getModelMetadata(modelId).flags.maxImageCount ??
-      DEFAULT_MAX_IMAGE_COUNT;
-    if (maxImages === baseFileLimit.maxImageFileCount) return baseFileLimit;
-    return { ...baseFileLimit, maxImageFileCount: maxImages };
-  }, [modelId]);
+  const fileLimit = useMemo<FileLimit>(
+    () =>
+      fileLimitForModel(
+        baseFileLimit,
+        modelId,
+        MODELS.getModelMetadata(modelId).flags.maxImageCount
+      ),
+    [modelId]
+  );
 
   const accept = useAcceptedExtensions(fileLimit, modelId);
 
@@ -600,6 +624,7 @@ const UseCaseBuilderView: React.FC<Props> = (props) => {
                     onChange={(v) => {
                       setValue(item.label, v);
                     }}
+                    voiceInput
                   />
                 )}
                 {item.inputType === 'select' && (

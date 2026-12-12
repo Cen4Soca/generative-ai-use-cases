@@ -20,6 +20,8 @@ import FileCard from './FileCard';
 import { FileLimit } from 'generative-ai-use-cases';
 import { useTranslation } from 'react-i18next';
 import useUserSetting from '../hooks/useUserSetting';
+import { useShowVoiceInput, useVoiceInputInto } from '../hooks/useVoiceInput';
+import { VoiceInputButton } from './VoiceInputButton';
 import Tooltip from './Tooltip';
 import {
   createPastedTextFile,
@@ -52,6 +54,8 @@ type Props = {
   modelId?: string;
   onModelChange?: (modelId: string) => void;
   modelOptions?: { value: string; label: string }[];
+  /** Microphone button that turns speech into text in the input. */
+  voiceInput?: boolean;
 } & (
   | {
       hideReset?: false;
@@ -69,8 +73,16 @@ type Props = {
   };
 
 const InputChatContent: React.FC<Props> = (props) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { settingSubmitCmdOrCtrlEnter } = useUserSetting();
+
+  const voice = useVoiceInputInto(
+    i18n.language,
+    props.content,
+    props.onChangeContent
+  );
+  const voiceInputOffered = useShowVoiceInput(voice);
+  const showVoiceInput = !!props.voiceInput && voiceInputOffered;
   const { pathname } = useLocation();
   const { loading: chatLoading, isEmpty: chatIsEmpty } = useChat(pathname);
   const {
@@ -213,6 +225,11 @@ const InputChatContent: React.FC<Props> = (props) => {
               })}
             </div>
           )}
+          {showVoiceInput && voice.error && (
+            <p className="m-2 text-sm text-red-500">
+              {t(`inputs.voice_error_${voice.error}`)}
+            </p>
+          )}
           {errorMessages.length > 0 && (
             <div className="m-2 flex flex-wrap gap-2">
               {errorMessages.map((errorMessage, idx) => (
@@ -312,6 +329,9 @@ const InputChatContent: React.FC<Props> = (props) => {
             )}
           </div>
           <div className="flex items-center gap-x-2">
+            {showVoiceInput && (
+              <VoiceInputButton voice={voice} disabled={loading} />
+            )}
             {props.setting && (
               <Tooltip
                 message={t('inputs.setting')}

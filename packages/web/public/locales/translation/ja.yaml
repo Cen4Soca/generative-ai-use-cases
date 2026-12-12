@@ -70,9 +70,12 @@ agent_builder:
   description_label: 説明
   description_placeholder: エージェントの機能を説明してください...
   description_too_long: 説明は500文字以下である必要があります
+  document_search: 社内文書の検索
+  document_search_description: 質問に必要なときだけ、RAG チャット（Knowledge Base）の文書を検索し、出典を示して答えます。検索できる文書は、使っている利用者が RAG チャットで見られる範囲と同じです。
   edit_agent: エージェントを編集
   editor: エディター
   enable_code_execution: コード実行を有効にする
+  enable_document_search: 社内文書の検索を有効にする
   enable_web_search: Web検索を有効にする
   enter_agent_name: エージェント名を入力
   enter_system_prompt: エージェントの動作を定義するシステムプロンプトを入力
@@ -174,6 +177,11 @@ chart:
   zoom: チャートを拡大
 chat:
   advanced_options: 高度なオプション
+  context_gauge_critical: 会話の量が上限に近づいています。
+  context_gauge_help: この会話をあとどれくらい続けられるかの目安です。これまでのやり取りと添付ファイルは、送信のたびにまとめてモデルに送られます。
+  context_gauge_label: '会話の残り {{percent}}%'
+  context_gauge_new_chat: 新しいチャットを開始
+  context_gauge_warning: 会話が長くなってきました。
   continue_output: 続きを出力
   create_link: リンクの作成
   create_link_message: リンクを作成することで、このアプリケーションにログイン可能な全ユーザーに対して会話履歴を公開します。
@@ -188,11 +196,16 @@ chat:
   history: 履歴
   history_last_30_days: 過去 30 日間
   history_last_7_days: 過去 7 日間
+  history_pinned: ピン留め
   history_today: 今日
   history_yesterday: 昨日
   initialize: 初期化
+  more_actions: その他の操作
   open_link: リンクを開く
+  pin: ピン留めする
+  pinned: ピン留め済み
   prompt_examples: プロンプト例
+  rename: 名前を変更
   save: 保存
   saved_system_prompts: 保存したシステムプロンプト
   search_by_title: 件名で検索
@@ -204,6 +217,7 @@ chat:
   show_system_prompt: システムプロンプトの表示
   system_prompt: システムプロンプト
   title: チャット
+  unpin: ピン留めを外す
   unset_default_system_prompt: 新しいチャットをこのシステムプロンプトで始めるのをやめる
   view_prompt_examples: プロンプト例を見る
 common:
@@ -582,6 +596,11 @@ inputs:
   model: モデル
   reasoning: 深く考える
   setting: 設定
+  voice_error_failed: 音声を文字にできませんでした。もう一度お試しください。
+  voice_error_micDenied: マイクを使えません。ブラウザでマイクの利用を許可してください。
+  voice_error_tooShort: 録音が短すぎます。もう少し長く話してください。
+  voice_input: 音声で入力
+  voice_stop: 録音を止めて文字にする
 landing:
   alert:
     description: >-
@@ -750,6 +769,10 @@ language:
   th: タイ語
   vi: ベトナム語
   zh: 中国語
+maintenance:
+  description: 現在この環境は一時的に利用できません。しばらくしてからお試しください。
+  title: メンテナンス中です
+
 mcp_chat:
   loading_message: MCP サーバーと接続しています。時間がかかる場合があります。そのまま待機してください...
   title: MCP チャット
@@ -935,6 +958,7 @@ setting:
     show_email: メールアドレスの表示
     show_tools: ツールの表示
     show_use_case_builder: ユースケースビルダーの表示
+    show_voice_input: 音声入力ボタンの表示
     transcribe_languages: 音声認識の自動判定言語
     transcribe_languages_help: 音声認識の言語を「自動」にしたとき（議事録生成・音声入力・ファイルの文字起こし）に、判定の候補とする言語です。2〜5 個選んでください。多く選ぶほど、短い発話で言語を取り違えやすくなります。
     typing_animation: タイピングアニメーション
@@ -989,6 +1013,21 @@ svg:
   show_code: コードを表示
   show_preview: プレビューを表示
   svg_error: 'SVG出力エラー: '
+trace_step:
+  current_time: 時刻を確認
+  input: 入力
+  other: '{{tool}} を使う'
+  prepare_tools: ツールを準備
+  quoted: '「{{text}}」'
+  read_aws_docs: AWS のドキュメントを読む
+  read_page: ページを読む
+  run_code: コードを実行
+  running: 実行中
+  search_aws_docs: AWS のドキュメントを検索
+  subagent: サブエージェントに依頼
+  summary: '{{count}} ステップ'
+  update_plan: 計画を更新
+  web_search: Web を検索
 transcribe:
   audio_source_lost: 音声ソースが利用できなくなったため、文字起こしを停止しました
   detailed_parameters: 詳細なパラメータ
@@ -999,7 +1038,7 @@ transcribe:
   max_speakers: Max Speakers
   max_speakers_help: 認識する話者の最大数
   mic_input: マイク入力
-  reconnect_failed: 文字起こしの再接続に失敗したため、停止しました。もう一度録音を開始してください
+  reconnect_failed: 文字起こしの再接続に失敗したため、停止しました。もう一度文字起こしを開始してください
   reconnecting: 文字起こしの接続が切断されたため、自動的に再接続しています
   result_placeholder: 音声認識結果がここに表示されます
   screen_audio: スクリーン音声
@@ -1008,8 +1047,8 @@ transcribe:
   select_input_method: マイク入力 or ファイルアップロードから選択してください
   speaker_names: 話し手の名前（カンマ区切り）
   speaker_recognition: 話者認識
-  start_recording: 録音を開始する
-  stop_recording: 録音を停止する
+  start_recording: 文字起こしを開始する
+  stop_recording: 文字起こしを停止する
   supported_files: mp3, mp4, wav, flac, ogg, amr, webm, m4a ファイルが利用可能です
   title: 音声認識
   voice_transcription: 音声文字起こし
@@ -1078,13 +1117,14 @@ useCaseBuilder:
   enterPromptTemplate: プロンプトテンプレートを入力してください
   enterTitle: タイトルを入力してください
   error:
-    duplicate_select_options: '{{select:{{label}}}} に重複したオプションが含まれています。'
-    empty_select_options: '{{select:{{label}}}} に空のオプションが含まれています。'
+    duplicate_select_options: '{{placeholder}} に重複したオプションが含まれています。'
+    empty_select_options: '{{placeholder}} に空のオプションが含まれています。'
+    invalid_kb_filter: 'retrieveKnowledgeBase{{label}} の絞り込みが正しくありません: {{message}}'
     missing_kb_text_form: >-
-      Knowledge Base の検索クエリを入力するためのフォーム {{text{{label}}}}
+      Knowledge Base の検索クエリを入力するためのフォーム {{placeholder}}
       をプロンプテンプレートに内に記述してください。
     missing_select_options: '{{select}} にオプションが設定されていません。{{select:ラベル:オプション1,オプション2}} のように設定してください'
-    missing_text_form: Amazon Kendra の検索クエリを入力するためのフォーム {{text{{label}}}} をプロンプテンプレートに内に記述してください。
+    missing_text_form: Amazon Kendra の検索クエリを入力するためのフォーム {{placeholder}} をプロンプテンプレートに内に記述してください。
     rag_kendra_not_enabled: >-
       プロンプトテンプレート内で {{retrieveKendra}} が指定されていますが GenU で RAG チャット (Amazon
       Kendra) が有効になっていません。
@@ -1182,6 +1222,10 @@ useCaseBuilder:
         {{text:質問}}
         </質問>
       title: シンプルな RAG
+    retrieveKnowledgeBaseFilterDescription: >-
+      ラベルのあとにメタデータの JSON を続けると、検索する文書をメタデータで絞り込めます（下の例）。属性に値だけを書くと一致、演算子を書くと比較になります。使える演算子は equals、notEquals、greaterThan、greaterThanOrEquals、lessThan、lessThanOrEquals、in、notIn、startsWith、stringContains、listContains です。条件はすべて満たす文書だけが対象になり、管理者が設定した絞り込みにさらに掛かります。
+    retrieveKnowledgeBaseFilterExample:
+      title: メタデータで絞り込む例
     selectPlaceholderDescription: >-
       {{select}} はセレクトボックスを定義するための placeholder です。 {{select}}
       はラベルとオプションを省略できません。 必ず {{select:ラベル:選択肢1,選択肢2}} のように記述します。
@@ -1235,6 +1279,7 @@ useCaseBuilder:
   modelNotFixedDescription: モデル選択の UI が表示され、ユーザーは自由にモデルを選択できます。
   myUseCases: マイユースケース
   noMyUseCases: マイユースケースがありません。
+  noPublicUseCases: 公開ユースケースはまだありません。
   noUpdateContent: 更新内容がありません
   noUserInput: ユースケースがユーザーの入力を受け付けていません。プロンプトテンプレートに placeholder を追加するか、ファイル添付を ON にしてください。
   notExistOrNotShared: このユースケースは存在しないか、共有されていないユースケースです。
@@ -1247,6 +1292,8 @@ useCaseBuilder:
     ユーザーの入力を受け付けないユースケースは作成できません。プロンプトテンプレートに Placeholder を定義するか、ファイル添付を ON
     にしてください。
   promptTemplatePlaceholder: プロントテンプレートの書き方については、「ヘルプ」か「サンプル集」をご覧ください。
+  publicUseCases: 公開ユースケース
+  publicUseCasesDescription: ユーザーが共有したユースケースです。このアプリケーションにログインできる全ユーザーが利用できます。
   recentlyUsed: 利用履歴
   resultPlaceholder: ここに結果が表示されます
   returnToTop: TOP画面に戻る
@@ -1420,6 +1467,7 @@ writer:
   saved: 保存済み
   saving: 保存中
   system: システム
+  table: 表
   textEditorDescription: >-
     このエディタは通常のテキストエディタとして使用できます。太字、斜体、リスト、見出しなどの基本的な書式設定をサポートしています。また、執筆中の文字数も表示されます。
   title: 執筆

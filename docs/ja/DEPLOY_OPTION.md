@@ -142,6 +142,17 @@ arn:aws:kendra:ap-northeast-1:333333333333:index/77777777-3333-4444-aaaa-1111111
 
 - `opensearch`: OpenSearch Serverless を使用（従来動作）
 - `s3vectors`: Amazon S3 Vectors を使用（低コスト、固定費なし）
+- `managed`: Amazon Bedrock Managed Knowledge Base を使用（ベクトルストアを持たない。埋め込みと再ランクのモデルは Bedrock が管理）
+
+`managed` を選ぶと、ベクトルストア (OpenSearch Serverless / S3 Vectors) は作成されず、Bedrock がベクトルの保存・埋め込み・ハイブリッド検索・再ランクを行います ([Build a managed knowledge base](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-build-managed.html))。次の点に注意してください。
+
+- `embeddingModelId` は使われません。`ragKnowledgeBaseAdvancedParsing`・`ragKnowledgeBaseBinaryVector`・`ragKnowledgeBaseStandbyReplicas` を有効にするとデプロイ時にエラーになります (文書の解析は Managed Knowledge Base に組み込まれています)
+- メタデータフィルターでは `startsWith` と `stringContains` が使えません。RAG チャットのフィルターの選択肢にも表示されません。また、暗黙のフィルター (`implicitFilters`) は使われません
+- メタデータの値は文字列・数値・文字列のリストだけが使えます。真偽値 (`true` / `false`) を含むメタデータファイルの文書は取り込みに失敗します。サンプルの文書は真偽値の属性 (`is_public`) を除いて配置され、RAG チャットの真偽値のフィルターも表示されません
+- `rerankingModelId` を指定すると、組み込みの再ランクの代わりにそのモデルを使います
+- `ragKnowledgeBaseSyncSchedule: 'daily'` を指定すると、データソースが 1 日 1 回、自動で同期されます (時刻は AWS が空いている時間を選び、指定できません)。S3 に置いた文書の追加・変更・削除が、手で同期を始めなくても反映されます。既定は `'none'` (自動で同期しない) です
+- 使えるリージョンが限られます。`modelRegion` が [対応リージョン](https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-regions.html) である必要があります。なお、AWS GovCloud (US-West) では Bedrock が管理する埋め込みモデルが使えないため、この設定では作成できません
+- 種類の変更 (`opensearch` / `s3vectors` から `managed`、またはその逆) はナレッジベースの作り直しになり、取り込んだデータも作り直しになります
 
 **[parameter.ts](/packages/cdk/parameter.ts) を編集**
 
@@ -150,7 +161,7 @@ arn:aws:kendra:ap-northeast-1:333333333333:index/77777777-3333-4444-aaaa-1111111
 const envs: Record<string, Partial<StackInput>> = {
   dev: {
     ragKnowledgeBaseEnabled: true,
-    ragKnowledgeBaseStorageType: 'opensearch', // 'opensearch' or 's3vectors'
+    ragKnowledgeBaseStorageType: 'opensearch', // 'opensearch', 's3vectors' or 'managed'
     ragKnowledgeBaseId: 'XXXXXXXXXX',
     ragKnowledgeBaseStandbyReplicas: false,
     ragKnowledgeBaseAdvancedParsing: false,
@@ -479,7 +490,7 @@ const envs: Record<string, Partial<StackInput>> = {
 
 #### 前提条件
 
-- **Brave Search API キー（必須）**: AWS Marketplace から取得
+- **Web 検索**: Brave Search API キー（AWS Marketplace から取得）、または API キー不要の AgentCore Web Search Tool（`researchAgentWebSearchEnabled: true`）
 - **Tavily API キー（オプション）**: 追加の検索機能を利用する場合
 
 > [!TIP]
@@ -493,6 +504,8 @@ const envs: Record<string, Partial<StackInput>> = {
     researchAgentEnabled: true,
     researchAgentBraveApiKey: 'YOUR_BRAVE_API_KEY',
     researchAgentTavilyApiKey: '', // オプション
+    researchAgentWebSearchEnabled: true, // オプション
+    researchAgentWebSearchExcludeDomains: ['example.com'], // オプション
   },
 };
 ```
@@ -500,6 +513,11 @@ const envs: Record<string, Partial<StackInput>> = {
 **設定パラメータの説明**:
 
 - `researchAgentEnabled`: リサーチエージェント機能を有効化（Web UI表示 + Bedrock AgentCore Runtime作成）
+- `researchAgentWebSearchEnabled`: Amazon Bedrock AgentCore の Web Search Tool を使った Web 検索ツールを、Brave Search・Tavily に加えて利用可能にします。API キーは不要で、検索クエリは AWS 内で処理されます
+- `researchAgentWebSearchExcludeDomains`: Web 検索の結果から除外するドメイン。すべての検索に必ず適用され、エージェントからは変更できません
+
+> [!NOTE]
+> Web Search Tool の対応リージョンと料金は、[エージェントビルダーの Web 検索ツールの有効化](#web-検索ツールの有効化)と同じです。リサーチエージェントの Runtime を作るリージョンが対応リージョンである必要があります。
 
 詳細な手順については、[リサーチエージェントデプロイガイド](./DEPLOY_RESEARCH_USECASE.md)を参照してください。
 
@@ -744,6 +762,14 @@ const envs: Record<string, Partial<StackInput>> = {
   },
 };
 ```
+
+#### 社内文書の検索ツール
+
+`agentBuilderEnabled` と `ragKnowledgeBaseEnabled` の両方を有効にすると、エージェントの設定に「社内文書の検索を有効にする」が表示されます。有効にしたエージェントは、質問に必要なときだけ RAG チャット (Knowledge Base) の文書を検索し、出典を Markdown のリンクで示して答えます。追加の設定はありません。
+
+- 検索は GenU の Lambda 関数が行い、RAG チャットと同じ絞り込み (`hiddenStaticExplicitFilters` と、利用者の ID トークンから作る絞り込み) が必ず掛かります。エージェントが検索できる文書は、そのエージェントを使っている利用者が RAG チャットで見られる範囲と同じです。公開されたエージェントを別の利用者が使った場合も、使っている利用者の範囲で検索します
+- AgentCore Runtime は、利用者の ID トークンを付けてこの関数を呼びます。Runtime には Knowledge Base を直接検索する権限はありません
+- 引用のリンクは RAG チャットと同じ形で、押すと文書を開けます
 
 ### 音声チャットユースケースの有効化
 
@@ -1001,6 +1027,7 @@ const envs: Record<string, Partial<StackInput>> = {
 "{us|eu|apac}.amazon.nova-micro-v1:0",
 "us.amazon.nova-premier-v1:0",
 "{us|jp|global}.amazon.nova-2-lite-v1:0",
+"{global|us}.amazon.ergo-1.0",
 "meta.llama3-8b-instruct-v1:0",
 "meta.llama3-70b-instruct-v1:0",
 "meta.llama3-1-8b-instruct-v1:0",
@@ -1543,6 +1570,25 @@ Kendraのインデックスが削除されても、RAG機能はオンのまま�
 >   - スタックを作成するとき（GenerativeAiUseCasesStackがない状態で、cdk:deployを実行したとき）は、`ragEnabled`が`true`の場合、Kendraインデックスが作成されます。スケジュールの時刻が設定されていても、作成されます。次の削除スケジュール時刻まで、インデックスは作成されたままです。
 > - 現状では、起動・停止のエラーを通知する機能はありません。
 > - インデックスを再作成するたびに、IndexIdやDataSourceIdが変わります。他のサービスなどから参照している場合は、その変更に対応する必要があります。
+
+### ファイルを一定期間で自動削除する
+
+`fileExpirationDays` に日数を指定すると、利用者が追加・生成したファイルを、その日数が過ぎたら S3 から自動で削除します (S3 のライフサイクルルール)。指定しない場合は、これまでどおり削除しません。
+
+- 対象: ファイル用バケット (`GenerativeAiUseCasesStack` の `APIFileBucket…`) の `users/` の下にあるファイル (チャットの添付ファイル、文字起こしの音声、生成した動画、エージェントが出力したファイル)、文字起こしの結果と音声用のバケット、動画生成の一時バケット
+- 期限は、ファイルを保存した日から数えます。会話の中で最後に使った日からではありません
+- 期限を過ぎたファイルは、過去のチャットから開けなくなります。そのチャットで続けて送信すると、添付ファイルが読めない旨のエラーになるので、新しいチャットで添付し直してください
+- `users/` の外にある、以前のバージョンで保存したファイルは対象外です。扱いは [リリースノート](./RELEASE_NOTES.md) の移行の項目を参照してください
+- DynamoDB の会話履歴は削除しません
+
+```typescript
+// parameter.ts
+const envs: Record<string, Partial<StackInput>> = {
+  dev: {
+    fileExpirationDays: 90,
+  },
+};
+```
 
 ### タグを設定する方法
 

@@ -52,7 +52,7 @@ export interface BackendApiProps {
   readonly endpointNames: ModelConfiguration[];
   readonly queryDecompositionEnabled: boolean;
   // Vector store of the Knowledge Base; hybrid search needs OpenSearch
-  readonly ragKnowledgeBaseStorageType?: 'opensearch' | 's3vectors';
+  readonly ragKnowledgeBaseStorageType?: 'opensearch' | 's3vectors' | 'managed';
   readonly rerankingModelId?: string | null;
   readonly customAgents: Agent[];
   readonly crossAccountBedrockRoleArn?: string | null;
@@ -62,6 +62,8 @@ export interface BackendApiProps {
   readonly table: Table;
   readonly statsTable: Table;
   readonly knowledgeBaseId?: string;
+  // Agent Builder agents may search the Knowledge Base (#1870)
+  readonly agentDocumentSearchEnabled?: boolean;
   readonly agents?: string;
   readonly guardrailIdentify?: string;
   readonly guardrailVersion?: string;
@@ -96,6 +98,7 @@ export interface BackendApiProps {
 export class Api extends Construct {
   readonly api: RestApi;
   readonly predictStreamFunction: NodejsFunction;
+  readonly agentDocumentSearchFunction?: NodejsFunction;
   readonly invokeFlowFunction: NodejsFunction;
   readonly optimizePromptFunction: NodejsFunction;
   readonly apiHandler: NodejsFunction;
@@ -223,7 +226,9 @@ export class Api extends Construct {
       timeout: Duration.minutes(15),
       memorySize: 1024,
       bundling: {
-        ...bedrockSdkBundling,
+        // TranscribeAudio (voice input in the chat) is newer than the Lambda
+        // runtime's built-in SDK, so bundle client-transcribe as well
+        nodeModules: [...bedrockSdkModules, '@aws-sdk/client-transcribe'],
         commandHooks: {
           beforeBundling: () => [],
           beforeInstall: () => [],
@@ -272,8 +277,13 @@ export class Api extends Construct {
         ]),
         VIDEO_BUCKET_REGION_MAP: JSON.stringify(props.videoBucketRegionMap),
         QUERY_DECOMPOSITION_ENABLED: JSON.stringify(queryDecompositionEnabled),
+        // Hybrid search is an option of OpenSearch Serverless; a managed
+        // knowledge base always searches that way and takes other settings
         KNOWLEDGE_BASE_HYBRID_SEARCH: JSON.stringify(
-          props.ragKnowledgeBaseStorageType !== 's3vectors'
+          (props.ragKnowledgeBaseStorageType ?? 'opensearch') === 'opensearch'
+        ),
+        KNOWLEDGE_BASE_MANAGED: JSON.stringify(
+          props.ragKnowledgeBaseStorageType === 'managed'
         ),
         // Filter operators differ by vector store (cited document downloads).
         KNOWLEDGE_BASE_STORAGE_TYPE: props.ragKnowledgeBaseStorageType ?? '',
@@ -361,6 +371,8 @@ export class Api extends Construct {
           'transcribe:GetTranscriptionJob',
           'transcribe:ListTranscriptionJobs',
           'transcribe:TagResource',
+          // Voice input in the chat
+          'transcribe:TranscribeAudio',
         ],
         resources: ['*'],
       })
@@ -413,9 +425,10 @@ export class Api extends Construct {
       entry: './lambda/predictStream.ts',
       timeout: Duration.minutes(15),
       // Holds the attachments read from S3 (up to about 22 MB, as bytes and
-      // base64) while the request to the model is built. A 19.6 MB PDF used
-      // 262 MB at peak, more than the previous 256 MB
-      memorySize: 384,
+      // base64) while the request to the model is built, and the text of Word
+      // and Excel files (utils/attachmentText.ts). A 19.6 MB PDF used 262 MB at
+      // peak, and Excel files within the 4.5 MB upload limit up to 381 MB
+      memorySize: 768,
       environment: {
         USER_POOL_ID: userPool.userPoolId,
         USER_POOL_CLIENT_ID: userPoolClient.userPoolClientId,
@@ -427,6 +440,8 @@ export class Api extends Construct {
         CUSTOM_AGENTS_JSON: customAgentsJson,
         CROSS_ACCOUNT_BEDROCK_ROLE_ARN: crossAccountBedrockRoleArn ?? '',
         BUCKET_NAME: fileBucket.bucketName,
+        // Usage of the use cases that do not save their messages (writer)
+        STATS_TABLE_NAME: props.statsTable.tableName,
         KNOWLEDGE_BASE_ID: knowledgeBaseId ?? '',
         ...(props.guardrailIdentify
           ? { GUARDRAIL_IDENTIFIER: props.guardrailIdentify }
@@ -436,12 +451,46 @@ export class Api extends Construct {
           : {}),
         QUERY_DECOMPOSITION_ENABLED: JSON.stringify(queryDecompositionEnabled),
         RERANKING_MODEL_ID: rerankingModelId ?? '',
+        // The RAG chat answers through agentic retrieval on a managed one
+        KNOWLEDGE_BASE_MANAGED: JSON.stringify(
+          props.ragKnowledgeBaseStorageType === 'managed'
+        ),
       },
       vpc,
       securityGroups,
     });
     fileBucket.grantReadWrite(predictStreamFunction);
+    // Only adds to the usage statistics (recordTokenUsage)
+    props.statsTable.grant(predictStreamFunction, 'dynamodb:UpdateItem');
     predictStreamFunction.grantInvoke(idPool.authenticatedRole);
+
+    // Document search of Agent Builder agents. The AgentCore runtime invokes
+    // it with the caller's id token, and it applies the RAG chat's filters.
+    const agentDocumentSearchFunction =
+      props.agentDocumentSearchEnabled && knowledgeBaseId
+        ? new NodejsFunction(this, 'AgentDocumentSearch', {
+            runtime: LAMBDA_RUNTIME_NODEJS,
+            bundling: bedrockSdkBundling,
+            entry: './lambda/searchDocumentsForAgent.ts',
+            timeout: Duration.seconds(30),
+            environment: {
+              USER_POOL_ID: userPool.userPoolId,
+              USER_POOL_CLIENT_ID: userPoolClient.userPoolClientId,
+              MODEL_REGION: modelRegion,
+              KNOWLEDGE_BASE_ID: knowledgeBaseId,
+              KNOWLEDGE_BASE_HYBRID_SEARCH: JSON.stringify(
+                (props.ragKnowledgeBaseStorageType ?? 'opensearch') ===
+                  'opensearch'
+              ),
+              KNOWLEDGE_BASE_MANAGED: JSON.stringify(
+                props.ragKnowledgeBaseStorageType === 'managed'
+              ),
+              CROSS_ACCOUNT_BEDROCK_ROLE_ARN: crossAccountBedrockRoleArn ?? '',
+            },
+            vpc,
+            securityGroups,
+          })
+        : undefined;
 
     const invokeFlowFunction = new NodejsFunction(this, 'InvokeFlow', {
       runtime: LAMBDA_RUNTIME_NODEJS,
@@ -621,6 +670,21 @@ export class Api extends Construct {
       });
       apiHandler.role?.addToPrincipalPolicy(bedrockPolicy);
       predictStreamFunction.role?.addToPrincipalPolicy(bedrockPolicy);
+      // The document search only retrieves from the RAG knowledge base
+      agentDocumentSearchFunction?.role?.addToPrincipalPolicy(
+        new PolicyStatement({
+          effect: Effect.ALLOW,
+          actions: ['bedrock:Retrieve'],
+          resources: [
+            Stack.of(this).formatArn({
+              service: 'bedrock',
+              region: modelRegion,
+              resource: 'knowledge-base',
+              resourceName: knowledgeBaseId,
+            }),
+          ],
+        })
+      );
       invokeFlowFunction.role?.addToPrincipalPolicy(bedrockPolicy);
       optimizePromptFunction.role?.addToPrincipalPolicy(bedrockPolicy);
     } else {
@@ -638,6 +702,8 @@ export class Api extends Construct {
       apiHandler.role?.addToPrincipalPolicy(assumeRolePolicy);
       predictStreamFunction.role?.addToPrincipalPolicy(logsPolicy);
       predictStreamFunction.role?.addToPrincipalPolicy(assumeRolePolicy);
+      agentDocumentSearchFunction?.role?.addToPrincipalPolicy(logsPolicy);
+      agentDocumentSearchFunction?.role?.addToPrincipalPolicy(assumeRolePolicy);
     }
 
     // API Gateway
@@ -818,6 +884,7 @@ export class Api extends Construct {
     transcribe.addResource('start').addMethod('POST');
     transcribe.addResource('url').addMethod('POST');
     transcribe.addResource('result').addResource('{jobName}').addMethod('GET');
+    transcribe.addResource('audio').addMethod('POST');
 
     // --- Routes from SpeechToSpeech Construct (v5) ---
     api.root.addResource('speech-to-speech').addMethod('POST');
@@ -836,6 +903,7 @@ export class Api extends Construct {
 
     this.api = api;
     this.predictStreamFunction = predictStreamFunction;
+    this.agentDocumentSearchFunction = agentDocumentSearchFunction;
     this.invokeFlowFunction = invokeFlowFunction;
     this.optimizePromptFunction = optimizePromptFunction;
     this.modelRegion = modelRegion;
