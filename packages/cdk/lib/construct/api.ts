@@ -322,7 +322,6 @@ export class Api extends Construct {
     props.statsTable.grantReadWriteData(apiHandler);
     fileBucket.grantReadWrite(apiHandler);
 
-
     // Grant DynamoDB access for Use Case Builder table
     if (props.useCaseBuilderTable) {
       props.useCaseBuilderTable.grantReadWriteData(apiHandler);
