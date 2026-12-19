@@ -100,9 +100,6 @@ export class AgentCoreStack extends Stack {
       // first, and CloudFormation refuses to delete an export another stack
       // still imports, so the export is kept until both stacks are updated.
       this.exportValue(this.genericAgentCore.fileBucket.bucketName);
-      // The main stack used to import the bucket ARN (additionalS3Buckets).
-      // Keep that export as well so existing deployments can be updated.
-      this.exportValue(this.genericAgentCore.fileBucket.bucketArn);
     }
   }
 
