@@ -270,7 +270,7 @@ export class GenericAgentCore extends Construct {
                 ),
               }),
           }),
-          MAX_ITERATIONS: '100',
+          MAX_ITERATIONS: '200',
         },
       },
     };
